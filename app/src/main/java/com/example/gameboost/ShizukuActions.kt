@@ -79,12 +79,23 @@ object Actions {
         return step(label, "settings put $ns $key $value")
     }
 
-    fun selectedGame(ctx: Context): String? =
-        prefs(ctx).getString("game", null)
+    // ---------- Danh sách ứng dụng cần buff ----------
+    fun buffList(ctx: Context): List<String> {
+        val saved = prefs(ctx).getString("buff", null)
+        val list = saved?.split(',')
             ?: listOf("com.dts.freefireth", "com.dts.freefiremax")
-                .firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+        // bỏ app đã bị gỡ
+        return list.filter { it.isNotEmpty() && ctx.packageManager.getLaunchIntentForPackage(it) != null }
+    }
 
-    fun selectGame(ctx: Context, pkg: String) = prefs(ctx).edit().putString("game", pkg).apply()
+    fun saveBuffList(ctx: Context, list: List<String>) =
+        prefs(ctx).edit().putString("buff", list.joinToString(",")).apply()
+
+    /** Ghi nhớ app đã chỉnh chế độ để "Khôi phục tất cả" trả lại, kể cả khi đã xóa khỏi danh sách. */
+    private fun remember(ctx: Context, pkg: String) {
+        val p = prefs(ctx)
+        p.edit().putStringSet("tuned", p.getStringSet("tuned", emptySet()).orEmpty() + pkg).apply()
+    }
 
     fun installedApps(ctx: Context): List<AppRef> {
         val pm = ctx.packageManager
@@ -113,7 +124,7 @@ object Actions {
     private suspend fun protectedPackages(ctx: Context): Set<String> {
         val keep = KEEP.toMutableSet()
         keep.add(ctx.packageName)
-        selectedGame(ctx)?.let { keep.add(it) }
+        keep.addAll(buffList(ctx))
         ctx.packageManager
             .resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName?.let { keep.add(it) }
@@ -156,18 +167,24 @@ object Actions {
         put(ctx, "global", "transition_animation_scale", "0.5", "Hiệu ứng chuyển cảnh 0.5x")
         put(ctx, "global", "animator_duration_scale", "0.5", "Thời lượng animator 0.5x")
         step("Tắt tiết kiệm pin", "cmd power set-mode 0")
-        if (Build.VERSION.SDK_INT >= 31) step("Chế độ game Hiệu năng", "cmd game mode performance $pkg")
+        if (Build.VERSION.SDK_INT >= 31) {
+            remember(ctx, pkg)
+            step("Chế độ game Hiệu năng", "cmd game mode performance $pkg")
+        }
         step("Bật Không làm phiền", "cmd notification set_dnd priority")
         launch(ctx, pkg)
     }
 
-    fun gameMode(pkg: String, mode: String, label: String) = task(label) {
-        if (PKG.matches(pkg)) step("Chế độ $label", "cmd game mode $mode $pkg")
+    fun gameMode(ctx: Context, pkg: String, mode: String, label: String) = task(label) {
+        if (!PKG.matches(pkg)) return@task
+        remember(ctx, pkg)
+        step("Chế độ $label", "cmd game mode $mode $pkg")
     }
 
     /** scale = null: trả về độ phân giải gốc của game. Game phải mở lại mới nhận. */
-    fun downscale(pkg: String, scale: String?) = task("Độ phân giải game") {
+    fun downscale(ctx: Context, pkg: String, scale: String?) = task("Độ phân giải game") {
         if (!PKG.matches(pkg)) return@task
+        remember(ctx, pkg)
         val cmd = when {
             Build.VERSION.SDK_INT >= 33 -> if (scale == null) "cmd game reset $pkg" else "cmd game set --downscale $scale $pkg"
             else -> "cmd game downscale ${scale ?: "disable"} $pkg"
@@ -261,12 +278,14 @@ object Actions {
         }
         step("Trả màn hình về gốc", "wm size reset && wm density reset")
         step("Tắt Không làm phiền", "cmd notification set_dnd off")
-        selectedGame(ctx)?.takeIf { PKG.matches(it) && Build.VERSION.SDK_INT >= 31 }?.let {
-            step("Chế độ game Tiêu chuẩn", "cmd game mode standard $it")
-            step(
-                "Độ phân giải game gốc",
-                if (Build.VERSION.SDK_INT >= 33) "cmd game reset $it" else "cmd game downscale disable $it",
-            )
+        if (Build.VERSION.SDK_INT >= 31) {
+            p.getStringSet("tuned", emptySet()).orEmpty().filter { PKG.matches(it) }.forEach {
+                step("Chế độ chuẩn: $it", "cmd game mode standard $it")
+                step(
+                    "Độ phân giải gốc: $it",
+                    if (Build.VERSION.SDK_INT >= 33) "cmd game reset $it" else "cmd game downscale disable $it",
+                )
+            }
         }
     }
 

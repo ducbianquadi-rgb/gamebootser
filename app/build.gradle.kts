@@ -9,8 +9,16 @@ android {
         applicationId = "com.example.gameboost"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
+    }
+    // khóa debug cố định (CI lưu trong cache) để cài đè được bản cũ
+    val key = file(System.getProperty("user.home") + "/gb-debug.keystore")
+    if (key.exists()) signingConfigs.getByName("debug") {
+        storeFile = key
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
     }
     buildFeatures {
         compose = true

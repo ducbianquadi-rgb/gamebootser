@@ -3,9 +3,13 @@ package com.example.gameboost
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,52 +56,68 @@ fun ShizukuScreen() {
         }
     }
 
-    // ---------- Game Turbo ----------
-    var game by remember { mutableStateOf(Actions.selectedGame(ctx)) }
-    var picking by remember { mutableStateOf(false) }
+    // ---------- Ứng dụng cần buff ----------
     val apps = remember { Actions.installedApps(ctx) }
-    val pkg = game
+    var buff by remember { mutableStateOf(Actions.buffList(ctx)) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    val pkg = selected?.takeIf { it in buff } ?: buff.firstOrNull()
+    fun nameOf(p: String) = apps.firstOrNull { it.pkg == p }?.label ?: p
+    fun update(list: List<String>) {
+        buff = list
+        Actions.saveBuffList(ctx, list)
+    }
 
-    Section("🚀 Game Turbo") {
-        InfoRow("Game", apps.firstOrNull { it.pkg == pkg }?.label ?: "Chưa chọn")
-        Box {
-            Btn("Chọn game khác") { picking = true }
-            DropdownMenu(picking, { picking = false }, Modifier.heightIn(max = 360.dp)) {
-                apps.forEach { a ->
-                    DropdownMenuItem(
-                        text = { Text(a.label) },
-                        onClick = { game = a.pkg; Actions.selectGame(ctx, a.pkg); picking = false },
-                    )
-                }
+    if (adding) {
+        AddAppDialog(
+            apps.filter { it.pkg !in buff && it.pkg != Shell.SHIZUKU_PKG },
+            onPick = { update(buff + it); selected = it },
+            onClose = { adding = false },
+        )
+    }
+
+    Section("🚀 Ứng dụng cần buff (${buff.size})") {
+        Btn("+ Thêm ứng dụng") { adding = true }
+        if (buff.isEmpty()) Hint("Chưa có app nào. Bấm thêm để chọn game hoặc ứng dụng muốn buff.")
+        buff.forEach { p ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = p == pkg, onClick = { selected = p })
+                Text(nameOf(p), Modifier.weight(1f).clickable { selected = p }, maxLines = 1)
+                TextButton({
+                    if (state == ShizukuState.READY) {
+                        confirm = "Buff ${nameOf(p)}: buộc dừng app nền (giữ app trong danh sách và app nhắn tin phổ biến), giảm hiệu ứng, tắt tiết kiệm pin, bật Không làm phiền rồi mở. App bị dừng sẽ không báo thông báo, báo thức cho tới khi mở lại." to { Actions.turbo(ctx, p) }
+                    } else {
+                        // không có Shizuku: chỉ dọn nền kiểu thường rồi mở
+                        Optimizer.cleanBackground(ctx)
+                        Actions.launch(ctx, p)
+                    }
+                }, enabled = Actions.busy == null) { Text("BUFF", fontWeight = FontWeight.Bold) }
+                TextButton({ update(buff - p) }) { Text("✕") }
             }
         }
-        Button(
-            { confirm = "Buộc dừng app nền (giữ app nhắn tin phổ biến), giảm hiệu ứng, tắt tiết kiệm pin, bật Không làm phiền rồi mở game. App bị dừng sẽ không báo thông báo, báo thức cho tới khi mở lại." to { Actions.turbo(ctx, pkg!!) } },
-            Modifier.fillMaxWidth().height(52.dp),
-            enabled = ready && pkg != null,
-        ) { Text("KÍCH HOẠT & MỞ GAME", fontWeight = FontWeight.Bold) }
+        if (state != ShizukuState.READY) Hint("Chưa kết nối Shizuku: nút BUFF chỉ dọn nền cơ bản rồi mở app.")
     }
 
     if (pkg != null) {
-        Section("🎮 Tinh chỉnh game") {
+        Section("🎮 Tinh chỉnh: ${nameOf(pkg)}") {
             if (Build.VERSION.SDK_INT >= 31) {
                 Text("Chế độ hệ thống")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Small("Hiệu năng", ready) { Actions.gameMode(pkg, "performance", "Hiệu năng") }
-                    Small("Chuẩn", ready) { Actions.gameMode(pkg, "standard", "Tiêu chuẩn") }
-                    Small("Tiết kiệm", ready) { Actions.gameMode(pkg, "battery", "Tiết kiệm") }
+                    Small("Hiệu năng", ready) { Actions.gameMode(ctx, pkg, "performance", "Hiệu năng") }
+                    Small("Chuẩn", ready) { Actions.gameMode(ctx, pkg, "standard", "Tiêu chuẩn") }
+                    Small("Tiết kiệm", ready) { Actions.gameMode(ctx, pkg, "battery", "Tiết kiệm") }
                 }
                 Text("Giảm độ phân giải render (đỡ nóng, FPS đều hơn)")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Small("Gốc", ready) { Actions.downscale(pkg, null) }
-                    Small("0.8x", ready) { Actions.downscale(pkg, "0.8") }
-                    Small("0.7x", ready) { Actions.downscale(pkg, "0.7") }
+                    Small("Gốc", ready) { Actions.downscale(ctx, pkg, null) }
+                    Small("0.8x", ready) { Actions.downscale(ctx, pkg, "0.8") }
+                    Small("0.7x", ready) { Actions.downscale(ctx, pkg, "0.7") }
                 }
                 Hint("Tùy hãng máy và game, lệnh có thể được nhận nhưng không có tác dụng.")
             } else {
                 Hint("Chế độ game hệ thống cần Android 12 trở lên.")
             }
-            Full("Biên dịch sẵn game (tải nhanh hơn)", ready) { Actions.compile(pkg) }
+            Full("Biên dịch sẵn (mở nhanh hơn)", ready) { Actions.compile(pkg) }
         }
     }
 
@@ -156,9 +176,34 @@ fun ShizukuScreen() {
     }
 
     Section("↩ Khôi phục") {
-        Hint("Trả hiệu ứng, DNS, con trỏ, tần số quét, màn hình và chế độ game đang chọn về như trước. Không rã đông app.")
+        Hint("Trả hiệu ứng, DNS, con trỏ, tần số quét, màn hình và chế độ của các app đã buff về như trước. Không rã đông app.")
         Full("Khôi phục tất cả", ready) { Actions.restoreAll(ctx) }
     }
+}
+
+@Composable
+private fun AddAppDialog(apps: List<AppRef>, onPick: (String) -> Unit, onClose: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var added by remember { mutableStateOf(setOf<String>()) }
+    val shown = apps.filter { it.pkg !in added && it.label.contains(query.trim(), ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Thêm ứng dụng") },
+        text = {
+            Column {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Tìm tên app") }, singleLine = true)
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(shown, key = { it.pkg }) { a ->
+                        AppRow(a.label, "Thêm", true) {
+                            added = added + a.pkg
+                            onPick(a.pkg)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Xong") } },
+    )
 }
 
 @Composable
